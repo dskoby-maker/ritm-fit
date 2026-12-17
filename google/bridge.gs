@@ -1,0 +1,126 @@
+// Ритм. Вставьте этот файл целиком в Расширения → Apps Script таблицы.
+// Разверните веб-приложение от своего имени, доступ «Все». Таблицу не публикуйте.
+// Один раз выполните setupRitm из редактора. Не передавайте код подключения другим людям.
+function setupRitm() {
+  const sh=SpreadsheetApp.getActiveSpreadsheet();
+  if(!sh)throw Error('Откройте Apps Script из таблицы «Ритм»');
+  checkSheets_(sh);
+  const props=PropertiesService.getScriptProperties();
+  props.setProperty('sheet',sh.getId());
+  if(!props.getProperty('key'))props.setProperty('key',newKey_());
+  showRitmCode();
+}
+function newKey_(){return (Utilities.getUuid()+Utilities.getUuid()).replace(/-/g,'')}
+function onOpen(){
+  SpreadsheetApp.getUi().createMenu('Ритм').addItem('Код подключения','showRitmCode').addItem('Сменить код','resetRitmCode').addToUi()
+}
+function resetRitmCode(){
+  const ui=SpreadsheetApp.getUi();
+  if(ui.alert('Сменить код?','Все устройства потребуется подключить заново.',ui.ButtonSet.YES_NO)!==ui.Button.YES)return;
+  PropertiesService.getScriptProperties().setProperty('key',newKey_());
+  showRitmCode()
+}
+function showRitmCode(){
+  const props=PropertiesService.getScriptProperties(), url=ScriptApp.getService().getUrl();
+  if(!url||!props.getProperty('sheet')){SpreadsheetApp.getUi().alert('Разверните веб-приложение и запустите setupRitm.');return}
+  const code=url.replace(/\/dev$/,'/exec')+'#'+props.getProperty('key');
+  const box=HtmlService.createHtmlOutput('<div style="font:16px/1.5 Arial;padding:12px">Скопируйте всю строку и вставьте в «Ритм» в разделе Google Таблицы.<textarea style="width:100%;margin:12px 0;height:106px" readonly onclick="this.select()">'+code+'</textarea>Храните этот код как пароль. Не отправляйте его в чат.</div>').setWidth(465).setHeight(260);
+  SpreadsheetApp.getUi().showModalDialog(box,'Подключение «Ритма»')
+}
+function checkSheets_(book){
+  for(const t of kinds){
+    const sheet=book.getSheetByName(SCHEMA[t][0]);
+    if(!sheet)throw Error('Не найден лист '+SCHEMA[t][0]);
+    const cols=sheet.getRange(5,2,1,fields(t).length).getValues()[0];
+    if(cols[0]!=='Дата'||cols[cols.length-1]!=='ID')throw Error('Проверьте заголовки таблицы')
+  }
+}
+function out_(data){
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON)
+}
+function doGet(){return out_({app:'ritm',version:1})}
+function doPost(e){
+  let lock;
+  try {
+    if(!e.postData||e.postData.contents.length>500000) return out_({error:'SIZE'});
+    const data=JSON.parse(e.postData.contents);
+    const props=PropertiesService.getScriptProperties();
+    const key=props.getProperty('key');
+    if(!key||typeof data.key!=='string'||data.key!==key)return out_({error:'AUTH'});
+    if(data.op!=='sync'||!Array.isArray(data.changes)||data.changes.length>80)return out_({error:'FORMAT'});
+    lock=LockService.getScriptLock();
+    if(!lock.tryLock(12000))return out_({error:'BUSY'});
+    const book=SpreadsheetApp.openById(props.getProperty('sheet'));
+    if(data.sheet && data.sheet!==book.getId())return out_({error:'SHEET'});
+    checkSheets_(book);
+    const edits=data.changes.map(x=>({value:clean(x),deleted:x.deleted===true,rev:x.rev||''}));
+    return out_(snapshot_(book,edits))
+  } catch(err){return out_({error:'DATA'})}
+  finally{if(lock&&lock.hasLock())lock.releaseLock()}
+}
+function date_(v,zone){
+  if(v instanceof Date)return Utilities.formatDate(v,zone,'yyyy-MM-dd');
+  if(typeof v==='number')return new Date(Math.round((v-25569)*86400000)).toISOString().slice(0,10);
+  return String(v).trim().replace(/^(\d\d)[.\/](\d\d)[.\/](\d{4})$/,'$3-$2-$1')
+}
+function time_(v,zone){
+  if(v instanceof Date)return Utilities.formatDate(v,zone,'HH:mm');
+  if(typeof v==='number'){
+    const n=Math.round(v*1440)%1440;
+    return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
+  }
+  return String(v||'12:00').trim().replace(/^(\d):/,'0$1:').slice(0,5)
+}
+function rev_(r){
+  const bytes=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(fields(r.type).map(k=>r[k])),Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(bytes).slice(0,22)
+}
+function safeCell_(v){return typeof v==='string'&&/^[=+@'\-]/.test(v)?"'"+v:v}
+function snapshot_(book,changes){
+  const cache=new Map(),skip=[],locked=new Set(),blocked=[],zone=book.getSpreadsheetTimeZone();
+  for(const t of kinds){
+    const sheet=book.getSheetByName(SCHEMA[t][0]);
+    const keys=fields(t),count=sheet.getLastRow()-5;
+    if(count<=0)continue;
+    const rows=sheet.getRange(6,2,count,keys.length).getValues();
+    rows.forEach((v,i)=>{
+      if(v.every(a=>a===''))return;
+      const raw={type:t};
+      keys.forEach((k,j)=>raw[k]=v[j]);
+      if(raw.id!=='')locked.add(keyOf(raw));
+      try{
+        raw.date=date_(raw.date,zone);raw.time=time_(raw.time,zone);
+        const missing=raw.id==='';
+        if(missing)raw.id=Utilities.getUuid();
+        const value=clean(raw);
+        if(missing)sheet.getRange(i+6,keys.length+1).setValue(value.id);
+        const key=keyOf(value);
+        if(cache.has(key)){cache.get(key).ambiguous=true;throw Error('dup')}
+        cache.set(key,{value:{...value,rev:rev_(value)},index:i+6})
+      }catch(err){skip.push(SCHEMA[t][0]+' '+(i+6))}
+    })
+  }
+  for(const edit of changes){
+    const r=edit.value,k=keyOf(r),old=cache.get(k),keys=fields(r.type);
+    if(old&&old.ambiguous){blocked.push(k);continue}
+    if(old&&!edit.deleted&&equalRows(r,old.value))continue;
+    if(!old&&edit.deleted&&!locked.has(k))continue;
+    if(old?old.value.rev!==edit.rev:!!edit.rev||locked.has(k)){
+      blocked.push(k);continue
+    }
+    const sh=book.getSheetByName(SCHEMA[r.type][0]),at=old?old.index:Math.max(sh.getLastRow()+1,6);
+    if(at>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),200);
+    if(old&&String(sh.getRange(at,1+keys.length).getValue())!==r.id){blocked.push(k);continue}
+    const range=sh.getRange(at,2,1,keys.length);
+    if(edit.deleted){range.clearContent();cache.delete(k);continue}
+    const row=keys.map(key=>safeCell_(r[key]));
+    row[0]=Math.round(Date.parse(r.date)/86400000)+25569;
+    row[1]=(+r.time.slice(0,2)*60+ +r.time.slice(3))/1440;
+    sh.getRange(at,2,1,2).setNumberFormats([['yyyy-mm-dd','hh:mm']]);
+    sh.getRange(at,keys.length+1).setNumberFormat('@');
+    range.setValues([row]);
+    cache.set(k,{value:{...r,rev:rev_(r)},index:at})
+  }
+  SpreadsheetApp.flush();
+  return {app:'ritm',version:1,items:Array.from(cache.values()).map(x=>x.value),blocked,skip,sheet:book.getId()}
+}
