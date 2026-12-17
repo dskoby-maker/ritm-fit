@@ -137,6 +137,19 @@ button:hover>.sprite{background:var(--goldSoft)}
 .glasses{display:flex;justify-content:space-between;gap:5px;align-items:center;margin:auto 0 6px;padding-top:22px}
 .glasses svg{min-width:0;max-width:100%}
 .wide{grid-column:1/-1}
+.sprite.steps{color:#7a6a55;background:#f2ede4}
+.stepsEmpty{display:flex;align-items:center;gap:14px;color:var(--grey);font-size:.93rem;line-height:1.45}
+.stepsBody{display:grid;grid-template-columns:1fr 1.2fr;gap:28px;align-items:end}
+.stepsNow{display:grid;gap:12px}
+.stepsVal{flex-direction:column;align-items:flex-start;gap:0;font-weight:400}
+.stepsVal b{font-size:2.1rem;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.stepsNow .track{--clr:var(--gold);--light:#f1ebe0}
+.stepsWeek{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;height:86px;align-items:end}
+.stepsWeek span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+.stepsWeek i{width:min(70%,18px);background:#ddd3c3;border-radius:3px 3px 0 0;transform-origin:bottom;animation:grow .8s var(--ease)}
+.stepsWeek .today i{background:var(--ink2)}
+.stepsWeek em{font-style:normal;font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--grey)}
+.stepsWeek .today em{color:var(--ink)}
 .history .panelTop{margin-bottom:6px}
 .entry{min-height:74px;font-size:.93rem;line-height:1.4;padding:11px 0;font-weight:500}
 .entrytext{flex:1;display:grid;gap:3px;min-width:0}
@@ -309,6 +322,7 @@ details{margin:9px 0 22px}
  .foot{flex-direction:column;gap:16px}
  .week b{height:31px;width:31px;font-size:.84rem}.week button{font-size:.66rem}
  .presets{grid-template-columns:1fr 1fr}
+ .stepsBody{grid-template-columns:1fr;gap:20px}.stepsVal b{font-size:1.8rem}
  .meals .panelTop,.charts .panelTop{flex-wrap:wrap;gap:10px}
  .modes button{font-size:.8rem;padding:3px 11px;min-height:32px}
  .graphLegend{flex-direction:column;gap:4px}.graphLegend span{text-align:left}.graphLegend b{font-size:1.55rem}
