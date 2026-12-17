@@ -11,10 +11,20 @@ function now(){const t=stamp();return t.hour+':'+t.minute}
 const fmt=(date,opts)=>new Date(date+'T12:00Z').toLocaleDateString('ru-RU',{...opts,timeZone:'UTC'});
 const uid=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const defaults={kcal:2000,p:120,f:65,c:235,ml:2000,weekly:3};
-const STORE='ritm.diary.v1';
+// Two people use the diary. Daniil keeps the original browser key, so existing records stay with him.
+const PROFILE_KEY='ritm.profile';
+const storeFor=p=>p==='nastya'?'ritm.diary.v1.nastya':'ritm.diary.v1';
+let who=(()=>{try{return profileOf(localStorage.getItem(PROFILE_KEY)||'')&&localStorage.getItem(PROFILE_KEY)}catch{return null}})()||null;
+let STORE=storeFor(who);
 let storage=true;
-function read(){try{return JSON.parse(localStorage.getItem(STORE)||'{}')}catch{storage=false;return {}}}
-let db={items:[],goals:{...defaults},custom:false,connection:null,last:0,skips:[],...read()};
+function read(key=STORE){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{storage=false;return {}}}
+const blank=()=>({items:[],goals:{...defaults},custom:false,connection:null,last:0,skips:[]});
+let db={...blank(),...read()};
+const personName=(p=who)=>PROFILES[profileOf(p)||'daniil'][0];
+const initial=(p=who)=>personName(p)[0];
+// Icons replace the former pixel sprites.
+const glyph={apple:'Apple',drop:'Droplet',weight:'Dumbbell',star:'Sparkles',fire:'Flame',cup:'Award'};
+const px=(k,n=22)=>ico(glyph[k]||'Sparkles',n);
 let page='home', day=today(), actual=day, chart='kcal', span=7, busy=false, syncError='',toastTimer,photoFile=null,photoUrl=null,editRow=null;
 const dlg=$('#modal');
 const pages=[['home','LayoutGrid','Обзор'],['food','Utensils','Питание'],['exercise','Dumbbell','Тренировки'],['stats','ChartNoAxesColumn','Прогресс']];
@@ -46,8 +56,8 @@ function cloudBtn(){let alert=syncError||conflicts().length||db.skips.length;
  return iconBtn('cloud',busy?'RefreshCw':alert?'CloudAlert':db.connection?'CloudCheck':'Cloud','Google Таблицы · '+cond(),'cloud '+(busy?'spin':alert?'error':db.connection?'synced':''),23)}
 function header(){
  const nav=pages.map(([id,icon,label])=>action('tab:'+id,ico(icon,20)+label,page===id?'active':'',page===id?'aria-current="page"':''));
- $('#head').innerHTML=`<div class="wrap headrow">${action('tab:home','<img width="40" height="40" src="assets/mark.svg" alt="">Ритм','logo')}<nav aria-label="Разделы">${nav.join('')}</nav>
- <div class="utilities"><span id="cloud">${cloudBtn()}</span>${iconBtn('settings','Settings','Настройки', '',22)}${action('player',px('avatar',35),'avatar','aria-label="Мой герой"')}</div></div>`;
+ $('#head').innerHTML=`<div class="wrap headrow">${action('tab:home','<img width="30" height="30" src="assets/mark.svg" alt="">Ритм','logo')}<nav aria-label="Разделы">${nav.join('')}</nav>
+ <div class="utilities"><span id="cloud">${cloudBtn()}</span>${iconBtn('settings','Settings','Настройки', '',22)}${action('profiles',`<span class="me">${esc(initial())}</span><span class="meName">${esc(personName())}</span>`,'avatar',`aria-label="Профиль ${esc(personName())}. Сменить профиль"`)}</div></div>`;
  $('#dock').innerHTML=nav.slice(0,2).join('')+action('add',ico('Plus',26),'floating','aria-label="Добавить запись"')+nav.slice(2).join('')
 }
 function headline(){
@@ -63,19 +73,18 @@ function headline(){
  ${action(page==='food'?'new:meal':page==='exercise'?'new:work':'add',ico('Plus',21)+(page==='exercise'?'Тренировка':page==='food'?'Приём пищи':'Добавить'),'primary')}</div></div>`
 }
 function hero(g){
- return `<button type="button" class="hero" data-a="player" aria-label="Мой герой. Уровень ${g.level}. ${g.xp} XP">
- <span class="motes" aria-hidden="true">${Array.from({length:13},(_,i)=>`<i style="left:${33+i*5}%;bottom:${i*17%58}%;animation-delay:-${i*1.3}s"></i>`).join('')}</span>
- <span class="badgeLine"><span class="badge">${px('star',21)} Уровень ${g.level}</span><span class="streak">${px('fire',20)} ${g.streak} ${word(g.streak,'день','дня','дней')} подряд</span></span>
+ return `<button type="button" class="hero" data-a="player" aria-label="Мой прогресс. Уровень ${g.level}. ${g.xp} XP">
+ <span class="heroTop"><span class="eyebrow">${esc(personName())} · уровень ${g.level}</span><span class="streak">${ico('Flame',16)} ${g.streak} ${word(g.streak,'день','дня','дней')} подряд</span></span>
  <strong class="rank">${g.title}</strong>
- <span class="experience"><span class="xpText"><span>${ico('Zap',17)} <b>${g.xp%100}</b> / 100 XP</span><span>Уровень ${g.level+1}</span></span>
+ <span class="experience"><span class="xpText"><span><b>${g.xp%100}</b> / 100 XP</span><span>до уровня ${g.level+1}</span></span>
  <span class="track"><span style="width:${g.xp%100}%"></span></span></span></button>`
 }
 function nutrition(s){
  const g=db.goals,k=pct(s.kcal,g.kcal);
- const ring=`<div class="ring"><svg viewBox="0 0 170 170" aria-hidden="true"><defs><linearGradient id="arc"><stop stop-color="#a981ff"/><stop offset="1" stop-color="#6747f4"/></linearGradient></defs>
+ const ring=`<div class="ring"><svg viewBox="0 0 170 170" aria-hidden="true"><defs><linearGradient id="arc"><stop stop-color="#c9ab7b"/><stop offset="1" stop-color="#9c7a4c"/></linearGradient></defs>
  <circle class="empty" cx="85" cy="85" r="75"/><circle class="arc" cx="85" cy="85" r="75" pathLength="100" stroke-dasharray="${k} 100" transform="rotate(-90 85 85)" opacity="${k?1:0}"/></svg>
- <div>${px('fire',28)}<b>${num(Math.round(s.kcal))}</b><small>из ${num(g.kcal)} ккал</small></div></div>`;
- let macros=[['p','Белки','#7156f6','#efecff'],['f','Жиры','#f6a740','#fff2dd'],['c','Углеводы','#17bda3','#e0f6f1']].map(([key,title,clr,light])=>`<div class="macro" style="--clr:${clr};--light:${light}">
+ <div><span class="ringLabel">Калории</span><b>${num(Math.round(s.kcal))}</b><small>из ${num(g.kcal)} ккал</small></div></div>`;
+ let macros=[['p','Белки','#6f7d68','#ecefe8'],['f','Жиры','#b89262','#f4ede2'],['c','Углеводы','#7d8da0','#eaeef2']].map(([key,title,clr,light])=>`<div class="macro" style="--clr:${clr};--light:${light}">
  <div><b><i></i>${title}</b><span><b>${num(s[key])}</b> / ${num(g[key])} г</span></div>${bar(pct(s[key],g[key]))}</div>`).join('');
  return panel('Питание',`<div class="nutritionBody">${ring}<div class="macros">${macros}</div></div>`,'nutrition',action('settings',ico('SlidersHorizontal',16)+(db.custom?'Мои цели':'Пример целей'),'subtle'))
 }
@@ -87,7 +96,7 @@ function tasks(s){
 function water(s){
  const g=db.goals.ml,glasses=Math.min(12,Math.ceil(g/250));
  const svg=i=>`<svg viewBox="0 0 30 37" width="30" height="37" aria-hidden="true"><defs><clipPath id="w${i}"><rect y="${32-pct(s.ml-i*(g/glasses),g/glasses)*.28}" width="30" height="33"/></clipPath></defs>
- <path d="M3 4H27L24 31Q24 33 22 33H8Q6 33 6 31Z" fill="#eff8ff" stroke="#abd3f6" stroke-width="2"/><path d="M4 5H26L23 32H7Z" fill="#52b4ff" clip-path="url(#w${i})"/><path d="M9 10L10 22" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>`;
+ <path d="M3 4H27L24 31Q24 33 22 33H8Q6 33 6 31Z" fill="#fbfaf7" stroke="#cfd6db" stroke-width="1.4"/><path d="M4 5H26L23 32H7Z" fill="#a9bccb" clip-path="url(#w${i})"/></svg>`;
  return panel('Вода',`<div class="waterInfo">${action('history:water',`<b>${liter(s.ml)}</b> / ${liter(g)} л`,'waterVal')}${action('new:water','Другой объём','link')}</div><div class="glasses">${Array.from({length:glasses},(_,i)=>svg(i)).join('')}</div>`,'waterpanel',action('glass',ico('Plus',17)+'250 мл','blue sm'))
 }
 function workouts(){
@@ -128,7 +137,7 @@ function statsPage(g){
   <div class="graphLegend"><b>${num(sum)} ${modes[chart][1]}</b><span>${daysCount?'В среднем '+num(sum/daysCount)+' '+modes[chart][1]+' за день с записями':'Пока нет данных за период'}</span></div>
   <div class="graph">${data.map((d,i)=>action('graph:'+d.d,`<em>${d[chart]?num(d[chart]):''}</em><i style="height:${Math.max(2,d[chart]/top*100)}%;opacity:${d[chart]?1:.16}"></i><span>${span===7?fmt(d.d,{weekday:'short'}):i%5===0?d.d.slice(-2):''}</span>`,'',`title="${d.d} · ${num(d[chart])} ${modes[chart][1]}" aria-label="${d.d}, ${num(d[chart])} ${modes[chart][1]}"`)).join('')}</div>
   <div class="scale"><span>${fmt(data[0].d,{day:'numeric',month:'long'})}</span><span>${fmt(day,{day:'numeric',month:'long'})}</span></div>`,'charts wide',`<div class="modes mini">${[7,30].map(n=>action('span:'+n,n+' дней',span===n?'selected':'')).join('')}</div>`)
-  +panel('Достижения',`<div class="awards">${achievements.map(([k,title,val,goal,text])=>`<div class="award ${val>=goal?'earned':''}">${px(k,38)}<b>${title}</b><small>${goal} ${text}</small>${bar(pct(val,goal))}<span>${val>=goal?'Получено':val+' / '+goal}</span></div>`).join('')}</div>`,'wide',action('player',ico('Trophy',18)+'Мой герой','link'))
+  +panel('Достижения',`<div class="awards">${achievements.map(([k,title,val,goal,text])=>`<div class="award ${val>=goal?'earned':''}">${px(k,38)}<b>${title}</b><small>${goal} ${text}</small>${bar(pct(val,goal))}<span>${val>=goal?'Получено':val+' / '+goal}</span></div>`).join('')}</div>`,'wide',action('player',ico('Trophy',18)+'Мой прогресс','link'))
   +(focus.length?panel('История за период',Array.from(new Set(focus.map(e=>e.date))).map(d=>`<h3>${fmt(d,{day:'numeric',month:'long'})}</h3>${list(d).map(detail).join('')}`).join(''),'wide history'):'')
 }
 function render(animate=false){
@@ -147,7 +156,7 @@ function modal(title,content,cls=''){
  if(!dlg.open)dlg.showModal();
  dlg.scrollTop=0;document.body.classList.add('locked')
 }
-function close(){dlg.close();document.body.classList.remove('locked')}
+function close(){if(!who){profiles(true);return}dlg.close();document.body.classList.remove('locked')}
 function error(msg){const out=dlg.querySelector('.formerr');if(out){out.textContent=msg;out.scrollIntoView({block:'nearest'})}else toast(msg)}
 function field(name,title,value='',kind='text',attrs='',cls=''){
  return `<label class="field ${cls}"><span>${esc(title)}</span><input name="${name}" type="${kind}" value="${esc(value)}" ${attrs}></label>`
@@ -184,7 +193,7 @@ function celebrate(){
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
  for(let i=0;i<20;i++){
   const el=document.createElement('i');el.className='confetti';
-  el.style.background=['#7048ff','#ffc23d','#38c5ae','#ff7167'][i%4];
+  el.style.background=['#b89262','#d8c3a0','#6f7d68','#2a2826'][i%4];
   document.body.append(el);
   const x=(Math.random()-.5)*310;
   el.animate([{opacity:1,transform:'translate(0,0)'},{opacity:1,transform:'translate('+x+'px,-100px) rotate(140deg)',offset:.4},{opacity:0,transform:'translate('+x*1.6+'px,75px) rotate(340deg)'}],{duration:900+Math.random()*400,easing:'ease-out'}).onfinish=()=>el.remove()
@@ -215,17 +224,48 @@ function settings(){
  ${action('backup',ico('Download')+'Скачать копию дневника','option')}
  ${action('restore',ico('FileUp')+'Импортировать записи','option')}
  <input id="backupFile" type="file" accept=".json,application/json" hidden>
- <p class="hint">Даты и время по Мадриду. В резервную копию входят записи и цели без ключа подключения.</p>`)
+ ${action('profiles',ico('ArrowUpRight')+'Сменить профиль <small>'+esc(personName())+'</small>','option')}
+ <p class="hint">Даты и время по Мадриду. У каждого профиля свои записи и цели. В резервную копию входят записи и цели без ключа подключения.</p>`)
 }
 function player(){
  const g=progress();
- modal('Мой герой',`<div class="playerInfo"><span class="avatar">${px('avatar',66)}</span><div><h2>${g.title}</h2><p>Уровень ${g.level} · Всего ${g.xp} XP</p></div></div>
+ modal('Мой прогресс',`<div class="playerInfo"><span class="avatar big"><span class="me">${esc(initial())}</span></span><div><h2>${g.title}</h2><p>Уровень ${g.level} · Всего ${g.xp} XP</p></div></div>
  ${bar(g.xp%100)}<p class="hint">До следующего уровня осталось ${100-g.xp%100} XP</p>
  <div class="scoreRow"><div><b>${g.days}</b>дней с записями</div><div><b>${g.best}</b>лучшая серия</div><div><b>${g.perfect}</b>дней со всеми заданиями</div></div>
  <h3>Как получать опыт</h3><p>За старт начислено 20 XP. Каждое задание приносит опыт один раз за день. Каждые 100 XP открывают новый уровень.</p>
  ${quests.map(([k,n,v,ic])=>`<div class="explain">${px(ic)}${n}<b>+${v} XP</b></div>`).join('')}
  <p class="hint">Для серии достаточно любой записи в день. При исправлении или удалении записи опыт и серия пересчитываются.</p>
  ${action('tab:stats',ico('Trophy')+'Посмотреть достижения','primary full')}`)
+}
+function profiles(first=false){
+ const card=p=>action('profile:'+p,`<span class="me">${esc(initial(p))}</span><span><b>${esc(personName(p))}</b><small>${p===who?'Сейчас открыт':'Свой дневник и цели'}</small></span>${p===who?ico('Check',18):ico('ChevronRight',18)}`,'personCard'+(p===who?' current':''));
+ modal(first?'Кто ведёт дневник?':'Профиль',`<p>${first?'Выберите профиль. На этом устройстве он запомнится, сменить можно в любой момент.':'У каждого свои записи, цели и прогресс. Записи хранятся в общей Google Таблице на разных листах.'}</p>
+ <div class="people">${Object.keys(PROFILES).map(card).join('')}</div>`,'profiles');
+ if(first)dlg.querySelector('.modalhead [data-a="close"]')?.remove()
+}
+function choose(p){
+ if(!profileOf(p))return;
+ if(busy)throw Error('Подождите окончания синхронизации.');
+ const first=!who,base=read(storeFor('daniil')),mine=read(storeFor(p));
+ if(first&&p==='nastya'&&(base.items||[]).some(x=>!x.deleted)&&!(mine.items||[]).length){
+   modal('Записи на этом телефоне',`<p>Здесь уже есть записи (${base.items.filter(x=>!x.deleted).length}). Перенести их в профиль Насти?</p><div class="pair">${action('enter:daniil','Это записи Даниила','secondary')}${action('move:nastya','Перенести Насте','primary')}</div>`);return
+ }
+ enter(p)
+}
+function enter(p,move=false){
+ const shared=db.connection||read(storeFor(p==='nastya'?'daniil':'nastya')).connection||null;
+ if(move){
+   const base={...blank(),...read(storeFor('daniil'))};
+   const moved={...blank(),goals:base.goals,custom:base.custom,items:base.items.filter(x=>!x.deleted).map(x=>({...x,pending:true,rev:'',seq:uid(),conflict:false,remote:null}))};
+   localStorage.setItem(storeFor('nastya'),JSON.stringify(moved));
+   localStorage.setItem(storeFor('daniil'),JSON.stringify({...base,items:[],last:0,skips:[]}))
+ }
+ try{localStorage.setItem(PROFILE_KEY,p)}catch{}
+ who=p;STORE=storeFor(p);db={...blank(),...read()};
+ if(!db.connection&&shared){db.connection={url:shared.url,key:shared.key,sheet:shared.sheet};db.last=0}
+ save();syncError='';day=today();actual=day;page='home';close();render(true);window.scrollTo({top:0,behavior:'instant'});
+ toast('Профиль: '+personName());
+ if(db.connection)sync()
 }
 function add(){
  modal('Добавить запись',tile('photo','star','Еда по фото','Оценить порцию в ChatGPT или Claude')+tile('new:meal','meal','Приём пищи','Ввести калории и БЖУ')+tile('new:work','work','Тренировка','Время, упражнения и подходы')+tile('new:water','water','Вода','Записать объём в миллилитрах'))
@@ -236,9 +276,9 @@ function showHistory(type){
 }
 let photoId='',photoTime='';
 function promptText(){
- const url=linkSheet()||'«Ритм — питание и тренировки»',meta=$('#foodmeta')?.value.trim();
+ const url=linkSheet()||'«Ритм — питание и тренировки»',meta=$('#foodmeta')?.value.trim(),tab=sheetName('meal',who);
  return `Оцени по фото калории, белки, жиры и углеводы всей съеденной порции, включая масло и соусы. ${meta||'Если размер порции неоднозначен, уточни его у меня.'} Кратко укажи погрешность и допущения. Дата ${day}, время ${photoTime} по Мадриду.
-Если коннектор позволяет, внеси результат в Google Таблицу ${url} на лист «Питание». Прочитай заголовки в B5:M5. Проверь ID ${photoId} в столбце M и не дублируй запись. В следующую свободную строку с B6 по M запиши дату ГГГГ-ММ-ДД, время ЧЧ:ММ, блюдо, массу в г, ккал, белки, жиры, углеводы в г, приём пищи, источник (ChatGPT или Claude), допущения и ID ${photoId}. Числа без единиц. Не сохраняй фото в таблице. Проверь, что строка появилась.
+Это дневник профиля «${personName()}». Если коннектор позволяет, внеси результат в Google Таблицу ${url} на лист «${tab}». Прочитай заголовки в B5:M5. Проверь ID ${photoId} в столбце M и не дублируй запись. В следующую свободную строку с B6 по M запиши дату ГГГГ-ММ-ДД, время ЧЧ:ММ, блюдо, массу в г, ккал, белки, жиры, углеводы в г, приём пищи, источник (ChatGPT или Claude), допущения и ID ${photoId}. Числа без единиц. Не сохраняй фото в таблице. Проверь, что строка появилась.
 Если запись невозможна, верни для импорта в приложение JSON с полями id, date, time, name, grams, kcal, p, f, c, slot, source, note. Укажи тот же ID и честно сообщи о статусе записи.`
 }
 function photo(){
@@ -275,7 +315,7 @@ function paste(){
  <p class="hint">Блюдо | граммы | ккал | белки | жиры | углеводы</p>
  ${memo('text','Расчёт','',10000,'Омлет | 180 | 250 | 18 | 18 | 4',5)}${ok('Проверить порцию')}</form>`)
 }
-const appErrors={AUTH:'Код отклонён. Проверьте подключение.',BUSY:'Таблица занята. Попробуйте позже.',FORMAT:'Неверный формат данных.',SHEET:'Код относится к другой таблице.',SIZE:'Пакет слишком большой.',DATA:'Проверьте доступ скрипта и структуру таблицы.'};
+const appErrors={NOSHEET:'В таблице нет листов этого профиля.',PROFILE:'Обновите скрипт Google: он ещё не знает профиль Насти.',AUTH:'Код отклонён. Проверьте подключение.',BUSY:'Таблица занята. Попробуйте позже.',FORMAT:'Неверный формат данных.',SHEET:'Код относится к другой таблице.',SIZE:'Пакет слишком большой.',DATA:'Проверьте доступ скрипта и структуру таблицы.'};
 function connection(raw){
  const [url,key]=raw.trim().split('#');
  if(!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]{12,}\/exec$/.test(url)||!/^[a-f0-9]{64}$/i.test(key))throw Error('Вставьте весь код из меню «Ритм» в таблице, включая часть после #.');
@@ -313,17 +353,18 @@ function describe(r){
 async function request(conf,changes){
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),28000);
  try{
-  const response=await fetch(conf.url,{method:'POST',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'follow',signal:ctrl.signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'sync',key:conf.key,sheet:conf.sheet,changes})});
+  const response=await fetch(conf.url,{method:'POST',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'follow',signal:ctrl.signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'sync',key:conf.key,sheet:conf.sheet,profile:who,changes})});
   if(!response.ok)throw Error('HTTP '+response.status);
   const x=await response.json();
   if(x.error)throw Error(appErrors[x.error]||appErrors.DATA);
+  if((x.profile||'daniil')!==who)throw Error(appErrors.PROFILE);
   if(x.app!=='ritm'||x.version!==1||!Array.isArray(x.items)||!Array.isArray(x.skip)||!Array.isArray(x.blocked)||!/^[\w-]{10,}$/.test(x.sheet))throw Error(appErrors.FORMAT);
   if(conf.sheet&&x.sheet!==conf.sheet)throw Error(appErrors.SHEET);
   x.items=x.items.map(r=>({...clean(r),rev:String(r.rev)}));return x
  }finally{clearTimeout(timer)}
 }
 async function sync(pair=null,force=false){
- const conf=pair||db.connection;if(!conf||busy)return;
+ const conf=pair||db.connection;if(!conf||busy||!who)return;
  busy=true;$('#cloud').innerHTML=cloudBtn();
  const refreshDlg=()=>{if(dlg.open&&$('#connectView')&&db.connection)connectDialog()};
  refreshDlg();
@@ -360,7 +401,7 @@ function resolve(key,keep){
 }
 function backup(){
  const a=document.createElement('a'),data={ritm:1,goals:db.goals,custom:db.custom,items:visible().map(clean)};
- a.download='ritm-'+today()+'.json';
+ a.download='ritm-'+who+'-'+today()+'.json';
  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 let imported;
@@ -393,6 +434,10 @@ async function click(a,el){
  if(op==='close'){close();return}
  if(op==='settings'){settings();return}
  if(op==='player'||op==='help'){player();return}
+ if(op==='profiles'){profiles();return}
+ if(op==='profile'){choose(k);return}
+ if(op==='enter'){enter(k);return}
+ if(op==='move'){enter(k,true);return}
  if(op==='add'){add();return}
  if(op==='new'){form(k);return}
  if(op==='slot'){form('meal',null,{slot:[...new Set(slots.concat(list(day,'meal').map(x=>x.slot)))][+k]});return}
@@ -484,8 +529,10 @@ function pulse(){
  if(!document.hidden&&db.connection&&Date.now()-db.last>15000)sync()
 }
 window.addEventListener('storage',e=>{if(e.key===STORE&&!busy){db={...db,...read()};render()}});
+dlg.addEventListener('cancel',e=>{if(!who)e.preventDefault()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pulse()});
 window.addEventListener('online',pulse);setInterval(pulse,60000);
-render(true);if(db.connection)sync();
+render(true);
+if(!who)profiles(true);else if(db.connection)sync();
 
 

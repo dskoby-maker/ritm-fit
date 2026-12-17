@@ -39,6 +39,10 @@ function clean(o){
 function slotFor(time){return time<'11:00'?'Завтрак':time<'16:00'?'Обед':time<'18:00'?'Перекус':'Ужин'}
 function keyOf(e){return e.type+':'+e.id}
 function equalRows(a,b){return a.type===b.type&&fields(a.type).every(k=>a[k]===b[k])}
+// Profiles share one spreadsheet. Daniil keeps the original sheets, Nastya gets sheets with a suffix.
+const PROFILES={daniil:['Даниил',''],nastya:['Настя',' · Настя']};
+function profileOf(p){return Object.prototype.hasOwnProperty.call(PROFILES,p||'daniil')?(p||'daniil'):''}
+function sheetName(t,p){return SCHEMA[t][0]+PROFILES[profileOf(p)||'daniil'][1]}
 function plusDate(date,delta){
   return new Date(Date.parse(date)+delta*86400000).toISOString().slice(0,10)
 }

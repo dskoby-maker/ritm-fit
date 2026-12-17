@@ -4,7 +4,7 @@
 function setupRitm() {
   const sh=SpreadsheetApp.getActiveSpreadsheet();
   if(!sh)throw Error('Откройте Apps Script из таблицы «Ритм»');
-  checkSheets_(sh);
+  checkSheets_(sh,'daniil');
   const props=PropertiesService.getScriptProperties();
   props.setProperty('sheet',sh.getId());
   if(!props.getProperty('key'))props.setProperty('key',newKey_());
@@ -27,10 +27,10 @@ function showRitmCode(){
   const box=HtmlService.createHtmlOutput('<div style="font:16px/1.5 Arial;padding:12px">Скопируйте всю строку и вставьте в «Ритм» в разделе Google Таблицы.<textarea style="width:100%;margin:12px 0;height:106px" readonly onclick="this.select()">'+code+'</textarea>Храните этот код как пароль. Не отправляйте его в чат.</div>').setWidth(465).setHeight(260);
   SpreadsheetApp.getUi().showModalDialog(box,'Подключение «Ритма»')
 }
-function checkSheets_(book){
+function checkSheets_(book,profile){
   for(const t of kinds){
-    const sheet=book.getSheetByName(SCHEMA[t][0]);
-    if(!sheet)throw Error('Не найден лист '+SCHEMA[t][0]);
+    const sheet=book.getSheetByName(sheetName(t,profile));
+    if(!sheet)throw Error('Не найден лист '+sheetName(t,profile));
     const cols=sheet.getRange(5,2,1,fields(t).length).getValues()[0];
     if(cols[0]!=='Дата'||cols[cols.length-1]!=='ID')throw Error('Проверьте заголовки таблицы')
   }
@@ -38,7 +38,7 @@ function checkSheets_(book){
 function out_(data){
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON)
 }
-function doGet(){return out_({app:'ritm',version:1})}
+function doGet(){return out_({app:'ritm',version:1,profiles:Object.keys(PROFILES)})}
 function doPost(e){
   let lock;
   try {
@@ -48,13 +48,16 @@ function doPost(e){
     const key=props.getProperty('key');
     if(!key||typeof data.key!=='string'||data.key!==key)return out_({error:'AUTH'});
     if(data.op!=='sync'||!Array.isArray(data.changes)||data.changes.length>80)return out_({error:'FORMAT'});
+    const profile=profileOf(data.profile);
+    if(!profile)return out_({error:'FORMAT'});
     lock=LockService.getScriptLock();
     if(!lock.tryLock(12000))return out_({error:'BUSY'});
     const book=SpreadsheetApp.openById(props.getProperty('sheet'));
     if(data.sheet && data.sheet!==book.getId())return out_({error:'SHEET'});
-    checkSheets_(book);
+    if(kinds.some(t=>!book.getSheetByName(sheetName(t,profile))))return out_({error:'NOSHEET'});
+    checkSheets_(book,profile);
     const edits=data.changes.map(x=>({value:clean(x),deleted:x.deleted===true,rev:x.rev||''}));
-    return out_(snapshot_(book,edits))
+    return out_(snapshot_(book,edits,profile))
   } catch(err){return out_({error:'DATA'})}
   finally{if(lock&&lock.hasLock())lock.releaseLock()}
 }
@@ -76,10 +79,10 @@ function rev_(r){
   return Utilities.base64EncodeWebSafe(bytes).slice(0,22)
 }
 function safeCell_(v){return typeof v==='string'&&/^[=+@'\-]/.test(v)?"'"+v:v}
-function snapshot_(book,changes){
+function snapshot_(book,changes,profile){
   const cache=new Map(),skip=[],locked=new Set(),blocked=[],zone=book.getSpreadsheetTimeZone();
   for(const t of kinds){
-    const sheet=book.getSheetByName(SCHEMA[t][0]);
+    const sheet=book.getSheetByName(sheetName(t,profile));
     const keys=fields(t),count=sheet.getLastRow()-5;
     if(count<=0)continue;
     const rows=sheet.getRange(6,2,count,keys.length).getValues();
@@ -97,7 +100,7 @@ function snapshot_(book,changes){
         const key=keyOf(value);
         if(cache.has(key)){cache.get(key).ambiguous=true;throw Error('dup')}
         cache.set(key,{value:{...value,rev:rev_(value)},index:i+6})
-      }catch(err){skip.push(SCHEMA[t][0]+' '+(i+6))}
+      }catch(err){skip.push(sheetName(t,profile)+' '+(i+6))}
     })
   }
   for(const edit of changes){
@@ -108,7 +111,7 @@ function snapshot_(book,changes){
     if(old?old.value.rev!==edit.rev:!!edit.rev||locked.has(k)){
       blocked.push(k);continue
     }
-    const sh=book.getSheetByName(SCHEMA[r.type][0]),at=old?old.index:Math.max(sh.getLastRow()+1,6);
+    const sh=book.getSheetByName(sheetName(r.type,profile)),at=old?old.index:Math.max(sh.getLastRow()+1,6);
     if(at>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),200);
     if(old&&String(sh.getRange(at,1+keys.length).getValue())!==r.id){blocked.push(k);continue}
     const range=sh.getRange(at,2,1,keys.length);
@@ -122,5 +125,5 @@ function snapshot_(book,changes){
     cache.set(k,{value:{...r,rev:rev_(r)},index:at})
   }
   SpreadsheetApp.flush();
-  return {app:'ritm',version:1,items:Array.from(cache.values()).map(x=>x.value),blocked,skip,sheet:book.getId()}
+  return {app:'ritm',version:1,profile,items:Array.from(cache.values()).map(x=>x.value),blocked,skip,sheet:book.getId()}
 }

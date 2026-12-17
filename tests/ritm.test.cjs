@@ -21,7 +21,7 @@ function mockSheet(n){
  }}
 }
 function server(){
- const tabs={'Питание':mockSheet(12),'Тренировки':mockSheet(8),'Вода':mockSheet(5)}
+ const tabs={'Питание':mockSheet(12),'Тренировки':mockSheet(8),'Вода':mockSheet(5),'Питание · Настя':mockSheet(12),'Тренировки · Настя':mockSheet(8),'Вода · Настя':mockSheet(5)}
  const book={getSheetByName:n=>tabs[n],getSpreadsheetTimeZone:()=>'Europe/Madrid',getId:()=>'spreadsheet-test'}
  const ctx={
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>k==='key'?'test':'spreadsheet-test'})},
@@ -30,7 +30,7 @@ function server(){
   Utilities:{getUuid:crypto.randomUUID,DigestAlgorithm:{},Charset:{},computeDigest:(_,s)=>crypto.createHash('sha256').update(s).digest(),base64EncodeWebSafe:b=>b.toString('base64url')},
   ContentService:{MimeType:{},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})}}
  const doPost=vm.runInNewContext(bridge+'\n;doPost',ctx)
- const sync=(changes=[],key='test',sheet=book.getId())=>doPost({postData:{contents:JSON.stringify({op:'sync',changes,key,sheet})}})
+ const sync=(changes=[],key='test',sheet=book.getId(),profile)=>doPost({postData:{contents:JSON.stringify({op:'sync',changes,key,sheet,profile})}})
  return {sync,tabs}
 }
 test('Script contains the shared schema',()=>assert(bridge.endsWith(core.split('function plusDate')[0])))
@@ -85,3 +85,13 @@ test('Import from chat and manual paste, revisions and a change during upload',(
  assert.equal(reconcile([newer],[cloud],[newer],['meal:a'])[0].conflict,true)
 })
 
+test('Profiles write to their own sheets and never mix',()=>{
+ const {sync,tabs}=server()
+ const a=sync([food]);assert.equal(a.profile,'daniil');assert.equal(tabs['Питание'].data.length,6)
+ const n=sync([{...food,id:'n1',name:'Салат'}],'test','spreadsheet-test','nastya')
+ assert.equal(n.profile,'nastya');assert.equal(n.items.length,1);assert.equal(n.items[0].name,'Салат')
+ assert.equal(tabs['Питание · Настя'].data[5][3],'Салат');assert.equal(tabs['Питание'].data.length,6)
+ assert.equal(sync().items.length,1);assert.equal(sync().items[0].name,'Обед')
+ assert.equal(sync([],'test','spreadsheet-test','someone').error,'FORMAT')
+ delete tabs['Вода · Настя'];assert.equal(sync([],'test','spreadsheet-test','nastya').error,'NOSHEET')
+})
