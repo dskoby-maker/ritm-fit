@@ -47,13 +47,19 @@ function doPost(e){
     const props=PropertiesService.getScriptProperties();
     const key=props.getProperty('key');
     if(!key||typeof data.key!=='string'||data.key!==key)return out_({error:'AUTH'});
-    if(data.op!=='sync'||!Array.isArray(data.changes)||data.changes.length>80)return out_({error:'FORMAT'});
+    const isSteps=data.op==='steps';
+    if(isSteps?(!Array.isArray(data.days)||!data.days.length||data.days.length>62):(data.op!=='sync'||!Array.isArray(data.changes)||data.changes.length>80))return out_({error:'FORMAT'});
     const profile=profileOf(data.profile);
     if(!profile)return out_({error:'FORMAT'});
     lock=LockService.getScriptLock();
     if(!lock.tryLock(12000))return out_({error:'BUSY'});
     const book=SpreadsheetApp.openById(props.getProperty('sheet'));
     if(data.sheet && data.sheet!==book.getId())return out_({error:'SHEET'});
+    if(isSteps){
+      const sh=book.getSheetByName(stepsSheet_(profile));
+      if(!sh)return out_({error:'NOSHEET'});
+      return out_(saveSteps_(book,sh,data.days,data.source,profile))
+    }
     if(kinds.some(t=>!book.getSheetByName(sheetName(t,profile))))return out_({error:'NOSHEET'});
     checkSheets_(book,profile);
     const edits=data.changes.map(x=>({value:clean(x),deleted:x.deleted===true,rev:x.rev||''}));
@@ -125,7 +131,48 @@ function snapshot_(book,changes,profile){
     cache.set(k,{value:{...r,rev:rev_(r)},index:at})
   }
   SpreadsheetApp.flush();
-  return {app:'ritm',version:1,profile,items:Array.from(cache.values()).map(x=>x.value),blocked,skip,sheet:book.getId()}
+  const steps=readSteps_(book,profile);
+  return {app:'ritm',version:1,profile,steps,items:Array.from(cache.values()).map(x=>x.value),blocked,skip,sheet:book.getId()}
+}
+// Steps: one row per day on «Шаги» (Nastya: «Шаги · Настя»). Columns B–F: date | steps | updated | source | ID.
+function stepsSheet_(profile){return 'Шаги'+PROFILES[profileOf(profile)||'daniil'][1]}
+function stepRows_(sh,zone){
+  const count=sh.getLastRow()-5,rows=new Map();
+  if(count<=0)return rows;
+  sh.getRange(6,2,count,2).getValues().forEach((v,i)=>{
+    if(v[0]==='')return;
+    const d=date_(v[0],zone);
+    if(isoDay(d))rows.set(d,{index:i+6,steps:+v[1]||0})
+  });
+  return rows
+}
+function readSteps_(book,profile){
+  const sh=book.getSheetByName(stepsSheet_(profile));
+  if(!sh)return null;
+  const out={},rows=[...stepRows_(sh,book.getSpreadsheetTimeZone()).entries()].sort((a,b)=>a[0]<b[0]?1:-1).slice(0,62);
+  rows.forEach(([d,x])=>out[d]=x.steps);
+  return out
+}
+function saveSteps_(book,sh,days,source,profile){
+  const zone=book.getSpreadsheetTimeZone(),rows=stepRows_(sh,zone),now=Utilities.formatDate(new Date(),zone,'yyyy-MM-dd HH:mm');
+  const from=String(source||'Health Connect').trim().slice(0,60)||'Health Connect';
+  for(const day of days){
+    const d=String(day&&day.date||''),n=Math.round(Number(day&&day.steps));
+    if(!isoDay(d)||!Number.isFinite(n)||n<0||n>300000)return {error:'DATA'}
+  }
+  let saved=0;
+  for(const day of days){
+    const d=String(day.date),n=Math.round(Number(day.steps)),old=rows.get(d);
+    if(old&&old.steps===n)continue;
+    const at=old?old.index:Math.max(sh.getLastRow()+1,6);
+    if(at>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),200);
+    sh.getRange(at,2,1,2).setNumberFormats([['yyyy-mm-dd','#,##0']]);
+    sh.getRange(at,6).setNumberFormat('@');
+    sh.getRange(at,2,1,5).setValues([[Math.round(Date.parse(d)/86400000)+25569,n,now,from,'steps-'+d]]);
+    rows.set(d,{index:at,steps:n});saved++
+  }
+  SpreadsheetApp.flush();
+  return {app:'ritm',version:1,profile,saved,steps:readSteps_(book,profile)}
 }
 'use strict';
 // Common format for form data, the offline diary, and the bound Google script.

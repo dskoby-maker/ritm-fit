@@ -10,7 +10,7 @@ function today(){const t=stamp();return t.year+'-'+t.month+'-'+t.day}
 function now(){const t=stamp();return t.hour+':'+t.minute}
 const fmt=(date,opts)=>new Date(date+'T12:00Z').toLocaleDateString('ru-RU',{...opts,timeZone:'UTC'});
 const uid=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-const defaults={kcal:2000,p:120,f:65,c:235,ml:2000,weekly:3};
+const defaults={kcal:2000,p:120,f:65,c:235,ml:2000,weekly:3,steps:10000};
 // Two people use the diary. Daniil keeps the original browser key, so existing records stay with him.
 const PROFILE_KEY='ritm.profile';
 const storeFor=p=>p==='nastya'?'ritm.diary.v1.nastya':'ritm.diary.v1';
@@ -19,7 +19,7 @@ let STORE=storeFor(who);
 let storage=true;
 function read(key=STORE){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{storage=false;return {}}}
 const blank=()=>({items:[],goals:{...defaults},custom:false,connection:null,last:0,skips:[]});
-let db={...blank(),...read()};
+let db={...blank(),...read()};db.goals={...defaults,...db.goals};
 const personName=(p=who)=>PROFILES[profileOf(p)||'daniil'][0];
 const initial=(p=who)=>personName(p)[0];
 // Icons replace the former pixel sprites.
@@ -99,6 +99,26 @@ function water(s){
  <path d="M3 4H27L24 31Q24 33 22 33H8Q6 33 6 31Z" fill="#fbfaf7" stroke="#cfd6db" stroke-width="1.4"/><path d="M4 5H26L23 32H7Z" fill="#a9bccb" clip-path="url(#w${i})"/></svg>`;
  return panel('Вода',`<div class="waterInfo">${action('history:water',`<b>${liter(s.ml)}</b> / ${liter(g)} л`,'waterVal')}${action('new:water','Другой объём','link')}</div><div class="glasses">${Array.from({length:glasses},(_,i)=>svg(i)).join('')}</div>`,'waterpanel',action('glass',ico('Plus',17)+'250 мл','blue sm'))
 }
+// Steps arrive from the «Ритм · Шаги» helper (Mi Fitness → Health Connect → table) and come back with sync.
+const STEPS_APK='https://github.com/dskoby-maker/ritm-fit/releases/latest/download/ritm-steps.apk';
+function stepsCard(){
+ const map=db.steps&&typeof db.steps==='object'?db.steps:null,g=db.goals.steps||defaults.steps;
+ if(!map||!Object.keys(map).length)return panel('Шаги',`<div class="stepsEmpty"><span class="sprite steps">${ico('Footprints',22)}</span><span>Шаги из Mi Fitness появятся здесь после подключения помощника «Ритм · Шаги».</span></div>`,'stepspanel wide',action('steps',ico('Link',16)+'Подключить','tint sm'));
+ const n=+map[day]||0,week=Array.from({length:7},(_,i)=>plusDate(day,i-6));
+ const top=Math.max(g,...week.map(d=>+map[d]||0));
+ return panel('Шаги',`<div class="stepsBody"><div class="stepsNow">${action('steps',`<b>${num(n)}</b><small>из ${num(g)} шагов</small>`,'stepsVal')}${bar(pct(n,g))}</div>
+ <div class="stepsWeek" aria-label="Шаги за 7 дней">${week.map(d=>`<span class="${d===day?'today':''}" title="${fmt(d,{day:'numeric',month:'long'})}: ${num(+map[d]||0)}"><i style="height:${Math.max(4,Math.round((+map[d]||0)/top*100))}%"></i><em>${['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][new Date(d+'T12:00').getDay()]}</em></span>`).join('')}</div></div>`,'stepspanel wide',`<span class="counter${n>=g?' all':''}">${n>=g?'Цель':Math.round(pct(n,g))+'%'}</span>`)
+}
+function stepsHelp(){
+ const c=db.connection,deep=c?'intent://connect?p='+encodeURIComponent(who)+'&u='+encodeURIComponent(c.url)+'&k='+encodeURIComponent(c.key)+'#Intent;scheme=ritmsteps;package=fit.ritm.steps;S.browser_fallback_url='+encodeURIComponent(STEPS_APK)+';end':'';
+ modal('Шаги из Mi Fitness',`<p>Помощник «Ритм · Шаги» берёт шаги из Health Connect, куда их передаёт Mi Fitness, и отправляет итог за день в таблицу на лист «Шаги${who==='nastya'?' · Настя':''}».</p>
+ <ol><li>В Mi Fitness: «Профиль» → «Данные третьих сторон» → Health Connect → «Подключить», и разрешите запись шагов.</li>
+ <li><a class="link" href="${STEPS_APK}">${ico('Download',16)} Скачать «Ритм · Шаги» (.apk)</a> и установите. Android попросит разрешить установку из этого источника.</li>
+ <li>${c?'Нажмите кнопку ниже — помощник откроется уже подключённым к профилю «'+esc(personName())+'».':'Сначала подключите Google Таблицу (значок облака), затем вернитесь сюда.'}</li>
+ <li>В помощнике нажмите «Разрешить доступ к шагам».</li></ol>
+ ${c?`<a class="primary full" href="${esc(deep)}">${ico('Link',18)}Подключить помощника</a>`:action('cloud',ico('Cloud',18)+'Подключить таблицу','primary full')}
+ <p class="hint">Шаги обновляются примерно раз в час и при открытии помощника. Если Mi Fitness давно не открывали, цифра может отставать.</p>`)
+}
 function workouts(){
  const m=monday(day),days=Array.from({length:7},(_,i)=>plusDate(m,i));
  const sessions=visible().filter(r=>r.type==='work'&&days.includes(r.date));
@@ -146,7 +166,7 @@ function render(animate=false){
  const warning=!storage?'Браузер не сохраняет данные. Выгрузите копию в настройках.':conflicts().length?'Есть разные версии записи. Выберите нужную.':syncError?syncError:db.skips.length?'Есть строки с ошибками в таблице.':'';
  $('#main').innerHTML=`<div class="wrap ${animate?'enter':''}">${headline()}
  ${warning?action(storage?'cloud':'settings',ico('TriangleAlert')+esc(warning),'warn'):''}
- ${page==='home'||page==='stats'?hero(g):''}<div class="grid">${page==='home'?nutrition(s)+tasks(s)+workouts()+water(s)+diary():page==='food'?foodPage(s):page==='exercise'?exercisePage():statsPage(g)}</div>
+ ${page==='home'||page==='stats'?hero(g):''}<div class="grid">${page==='home'?nutrition(s)+tasks(s)+workouts()+water(s)+stepsCard()+diary():page==='food'?foodPage(s):page==='exercise'?exercisePage():statsPage(g)}</div>
  <div class="foot">${action('cloud',ico(db.connection?'Cloud':'Smartphone',16)+(db.connection?'Google Таблицы · '+cond():'На этом устройстве · Подключить Google Таблицы'),'link')}${action('help','Как начисляется XP?','link')}</div></div>`
 }
 function go(name){page=name;render(true);window.scrollTo({top:0,behavior:'instant'})}
@@ -218,9 +238,10 @@ function commit(candidate,previous=null,deleted=false){
 function settings(){
  const g=db.goals;
  modal('Настройки',`<form id="settings"><h3>Цели на день</h3><p class="hint">${db.custom?'Изменения применятся к обзору на этом устройстве.':'Сейчас показаны примеры. Укажите свои цели для расчёта прогресса.'}</p>
- <div class="pair">${numberField('kcal','Калории, ккал',g.kcal,100000,1)}${numberField('p','Белки, г',g.p,10000,1)}${numberField('f','Жиры, г',g.f,10000,1)}${numberField('c','Углеводы, г',g.c,10000,1)}${numberField('ml','Вода, мл',g.ml,50000,1)}${field('weekly','Тренировок в неделю',g.weekly,'number','min="1" max="40" step="1" inputmode="numeric" required')}</div>
+ <div class="pair">${numberField('kcal','Калории, ккал',g.kcal,100000,1)}${numberField('p','Белки, г',g.p,10000,1)}${numberField('f','Жиры, г',g.f,10000,1)}${numberField('c','Углеводы, г',g.c,10000,1)}${numberField('ml','Вода, мл',g.ml,50000,1)}${field('weekly','Тренировок в неделю',g.weekly,'number','min="1" max="40" step="1" inputmode="numeric" required')}${field('steps','Шаги в день',g.steps,'number','min="100" max="300000" step="1" inputmode="numeric" required')}</div>
  ${ok('Сохранить цели')}</form><hr>
  ${action('cloud',ico('Cloud')+'Google Таблицы <small>'+esc(cond())+'</small>','option')}
+ ${action('steps',ico('Footprints')+'Шаги из Mi Fitness <small>'+(db.steps&&Object.keys(db.steps).length?'подключены':'не подключены')+'</small>','option')}
  ${action('backup',ico('Download')+'Скачать копию дневника','option')}
  ${action('restore',ico('FileUp')+'Импортировать записи','option')}
  <input id="backupFile" type="file" accept=".json,application/json" hidden>
@@ -262,7 +283,7 @@ function enter(p,move=false){
    localStorage.setItem(storeFor('daniil'),JSON.stringify({...base,items:[],last:0,skips:[]}))
  }
  try{localStorage.setItem(PROFILE_KEY,p)}catch{}
- who=p;STORE=storeFor(p);db={...blank(),...read()};
+ who=p;STORE=storeFor(p);db={...blank(),...read()};db.goals={...defaults,...db.goals};
  if(!db.connection&&shared){db.connection={url:shared.url,key:shared.key,sheet:shared.sheet};db.last=0}
  save();syncError='';day=today();actual=day;page='home';close();render(true);window.scrollTo({top:0,behavior:'instant'});
  toast('Профиль: '+personName());
@@ -361,7 +382,9 @@ async function request(conf,changes){
   if((x.profile||'daniil')!==who)throw Error(appErrors.PROFILE);
   if(x.app!=='ritm'||x.version!==1||!Array.isArray(x.items)||!Array.isArray(x.skip)||!Array.isArray(x.blocked)||!/^[\w-]{10,}$/.test(x.sheet))throw Error(appErrors.FORMAT);
   if(conf.sheet&&x.sheet!==conf.sheet)throw Error(appErrors.SHEET);
-  x.items=x.items.map(r=>({...clean(r),rev:String(r.rev)}));return x
+  x.items=x.items.map(r=>({...clean(r),rev:String(r.rev)}));
+  if(x.steps&&typeof x.steps==='object'){const st={};for(const [d,n] of Object.entries(x.steps))if(isoDay(d)&&Number.isFinite(+n)&&+n>=0)st[d]=Math.round(+n);x.steps=st}else x.steps=null;
+  return x
  }finally{clearTimeout(timer)}
 }
 async function sync(pair=null,force=false){
@@ -380,7 +403,7 @@ async function sync(pair=null,force=false){
    const before=progress();
    const x=pre&&!sent.length?pre:await request(conf,sent);
    const hold=conflicts().map(keyOf);
-   db.items=reconcile(db.items,x.items,sent,x.blocked.concat(hold));db.skips=x.skip;
+   db.items=reconcile(db.items,x.items,sent,x.blocked.concat(hold));db.skips=x.skip;if(x.steps)db.steps=x.steps;
    db.last=Date.now();syncError='';save();ok=true;
    const after=progress();
    if(after.xp>before.xp){toast('Записи из таблицы · +'+(after.xp-before.xp)+' XP');celebrate()}
@@ -417,7 +440,7 @@ async function restore(file){
   if(!forKey(keyOf(r)))map.set(keyOf(r),r)
  }
  const goals={};
- for(const k of Object.keys(defaults))goals[k]=numVal(b.goals[k],k==='weekly'?40:k==='ml'?50000:k==='kcal'?100000:10000,1);
+ for(const k of Object.keys(defaults))goals[k]=numVal(b.goals?.[k]??defaults[k],k==='weekly'?40:k==='steps'?300000:k==='ml'?50000:k==='kcal'?100000:10000,1);
  imported={rows:[...map.values()],goals,custom:!!b.custom};
  modal('Импорт записей',`<p>Новых записей — ${map.size}. Записи с уже существующим ID останутся без изменений. ${db.connection?'Новые записи будут отправлены в таблицу.':''}</p>
  <label class="consent"><input type="checkbox" id="importGoals">Восстановить цели из копии</label>${action('acceptImport','Импортировать','primary full')}`)
@@ -434,6 +457,7 @@ async function click(a,el){
  if(op==='graph'){day=k;go('home');return}
  if(op==='close'){close();return}
  if(op==='settings'){settings();return}
+ if(op==='steps'){stepsHelp();return}
  if(op==='player'||op==='help'){player();return}
  if(op==='profiles'){profiles();return}
  if(op==='install'){await install();return}

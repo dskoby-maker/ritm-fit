@@ -21,17 +21,18 @@ function mockSheet(n){
  }}
 }
 function server(){
- const tabs={'Питание':mockSheet(12),'Тренировки':mockSheet(8),'Вода':mockSheet(5),'Питание · Настя':mockSheet(12),'Тренировки · Настя':mockSheet(8),'Вода · Настя':mockSheet(5)}
+ const tabs={'Питание':mockSheet(12),'Тренировки':mockSheet(8),'Вода':mockSheet(5),'Шаги':mockSheet(5),'Шаги · Настя':mockSheet(5),'Питание · Настя':mockSheet(12),'Тренировки · Настя':mockSheet(8),'Вода · Настя':mockSheet(5)}
  const book={getSheetByName:n=>tabs[n],getSpreadsheetTimeZone:()=>'Europe/Madrid',getId:()=>'spreadsheet-test'}
  const ctx={
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>k==='key'?'test':'spreadsheet-test'})},
   SpreadsheetApp:{openById:()=>book,flush:()=>{}},
   LockService:{getScriptLock:()=>({tryLock:()=>true,hasLock:()=>true,releaseLock(){}})},
-  Utilities:{getUuid:crypto.randomUUID,DigestAlgorithm:{},Charset:{},computeDigest:(_,s)=>crypto.createHash('sha256').update(s).digest(),base64EncodeWebSafe:b=>b.toString('base64url')},
+  Utilities:{formatDate:()=>'2026-12-17 14:30',getUuid:crypto.randomUUID,DigestAlgorithm:{},Charset:{},computeDigest:(_,s)=>crypto.createHash('sha256').update(s).digest(),base64EncodeWebSafe:b=>b.toString('base64url')},
   ContentService:{MimeType:{},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})}}
  const doPost=vm.runInNewContext(bridge+'\n;doPost',ctx)
  const sync=(changes=[],key='test',sheet=book.getId(),profile)=>doPost({postData:{contents:JSON.stringify({op:'sync',changes,key,sheet,profile})}})
- return {sync,tabs}
+ const steps=(days,profile,key='test')=>doPost({postData:{contents:JSON.stringify({op:'steps',days,key,profile,source:'Mi Fitness'})}})
+ return {sync,tabs,steps}
 }
 test('Script contains the shared schema',()=>assert(bridge.endsWith(core.split('function plusDate')[0])))
 test('Connector row → normalized record → overview',()=>{
@@ -94,4 +95,18 @@ test('Profiles write to their own sheets and never mix',()=>{
  assert.equal(sync().items.length,1);assert.equal(sync().items[0].name,'Обед')
  assert.equal(sync([],'test','spreadsheet-test','someone').error,'FORMAT')
  delete tabs['Вода · Настя'];assert.equal(sync([],'test','spreadsheet-test','nastya').error,'NOSHEET')
+})
+test('Steps: one row per day, updates in place, per profile, returned with sync',()=>{
+ const {sync,tabs,steps}=server()
+ let x=steps([{date:'2026-12-16',steps:8123},{date:'2026-12-17',steps:2701}])
+ assert.equal(x.saved,2);assert.deepEqual(x.steps,{'2026-12-17':2701,'2026-12-16':8123})
+ x=steps([{date:'2026-12-17',steps:4005}]);assert.equal(x.saved,1);assert.equal(tabs['Шаги'].data.length,7)
+ assert.equal(tabs['Шаги'].data[6][2],4005);assert.equal(tabs['Шаги'].data[6][4],'Mi Fitness');assert.equal(tabs['Шаги'].data[6][5],'steps-2026-12-17')
+ assert.equal(steps([{date:'2026-12-17',steps:4005}]).saved,0)
+ assert.equal(sync().steps['2026-12-17'],4005)
+ steps([{date:'2026-12-17',steps:900}],'nastya');assert.equal(tabs['Шаги · Настя'].data[5][2],900);assert.equal(sync().steps['2026-12-17'],4005)
+ assert.equal(steps([{date:'2026-12-17',steps:10}],undefined,'bad').error,'AUTH')
+ assert.equal(steps([{date:'17.12.2026',steps:10}]).error,'DATA')
+ assert.equal(steps([]).error,'FORMAT')
+ delete tabs['Шаги · Настя'];assert.equal(steps([{date:'2026-12-17',steps:1}],'nastya').error,'NOSHEET')
 })
