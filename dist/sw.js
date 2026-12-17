@@ -1,7 +1,7 @@
 'use strict';
 // Offline shell for the installed app. Always try the network first so new versions arrive at once;
 // fall back to the saved copy only when there is no connection. Google Script requests are not touched.
-const CACHE='ritm-shell-v3';
+const CACHE='ritm-shell-v4';
 const SHELL=['./','index.html','ui.css','config.js','icons.js','core.js','app.js','manifest.webmanifest','Code.gs.txt',
  'assets/mark.svg','assets/icon-192.png','assets/icon-512.png','assets/Manrope_400Regular.woff','assets/Manrope_700Bold.woff','assets/Cormorant_600_cyrillic.woff2','assets/Cormorant_600_latin.woff2'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
