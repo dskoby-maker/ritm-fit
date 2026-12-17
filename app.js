@@ -225,6 +225,7 @@ function settings(){
  ${action('restore',ico('FileUp')+'Импортировать записи','option')}
  <input id="backupFile" type="file" accept=".json,application/json" hidden>
  ${action('profiles',ico('ArrowUpRight')+'Сменить профиль <small>'+esc(personName())+'</small>','option')}
+ ${installed()?'':action('install',ico('Smartphone')+'Установить на телефон','option')}
  <p class="hint">Даты и время по Мадриду. У каждого профиля свои записи и цели. В резервную копию входят записи и цели без ключа подключения.</p>`)
 }
 function player(){
@@ -435,6 +436,7 @@ async function click(a,el){
  if(op==='settings'){settings();return}
  if(op==='player'||op==='help'){player();return}
  if(op==='profiles'){profiles();return}
+ if(op==='install'){await install();return}
  if(op==='profile'){choose(k);return}
  if(op==='enter'){enter(k);return}
  if(op==='move'){enter(k,true);return}
@@ -532,6 +534,18 @@ window.addEventListener('storage',e=>{if(e.key===STORE&&!busy){db={...db,...read
 dlg.addEventListener('cancel',e=>{if(!who)e.preventDefault()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pulse()});
 window.addEventListener('online',pulse);setInterval(pulse,60000);
+// Installable app: offline shell and the system install prompt.
+let installPrompt=null;
+const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
+window.addEventListener('appinstalled',()=>{installPrompt=null;toast('«Ритм» установлен на телефон')});
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+async function install(){
+ if(installPrompt){installPrompt.prompt();const c=await installPrompt.userChoice;installPrompt=null;if(c.outcome==='accepted')close();return}
+ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+ modal('Установить «Ритм»',ios?`<ol><li>Откройте эту страницу в Safari.</li><li>Нажмите «Поделиться» внизу экрана.</li><li>Выберите «На экран Домой» и нажмите «Добавить».</li></ol>`:
+ `<ol><li>Откройте эту страницу в Chrome.</li><li>Нажмите меню ⋮ в правом верхнем углу.</li><li>Выберите «Установить приложение» или «Добавить на главный экран» → «Установить».</li></ol><p class="hint">Записи и профиль сохранятся: приложение использует те же данные, что и сайт в Chrome.</p>`)
+}
 render(true);
 if(!who)profiles(true);else if(db.connection)sync();
 
